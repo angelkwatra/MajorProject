@@ -1,8 +1,24 @@
 provider "aws" {
-  region = var.aws_region
+  region  = var.aws_region
+  profile = var.aws_profile
 }
 
 data "aws_caller_identity" "current" {}
+
+# Dedicated S3 vault for the AngelOne-style demo brokerage app (KYC docs & contract notes)
+resource "aws_s3_bucket" "angelone_vault_bucket" {
+  bucket_prefix = "angelone-vault-"
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_public_access_block" "angelone_vault_block" {
+  bucket = aws_s3_bucket.angelone_vault_bucket.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
 
 resource "aws_s3_bucket" "cloudtrail_bucket" {
   bucket_prefix = "cloudtrail-logs-anomaly-"
@@ -49,14 +65,14 @@ resource "aws_cloudtrail" "main_trail" {
   is_multi_region_trail         = true
   enable_log_file_validation    = true
 
-  # Enable S3 Data Events to capture object accesses
+  # Enable S3 Data Events scoped strictly to the AngelOne demo app vault bucket
   event_selector {
     read_write_type           = "All"
     include_management_events = true
 
     data_resource {
       type   = "AWS::S3::Object"
-      values = ["arn:aws:s3:::"]
+      values = ["${aws_s3_bucket.angelone_vault_bucket.arn}/"]
     }
   }
 
@@ -87,6 +103,38 @@ resource "aws_iam_user_policy" "ml_service_policy" {
         Resource = [
           aws_s3_bucket.cloudtrail_bucket.arn,
           "${aws_s3_bucket.cloudtrail_bucket.arn}/*"
+        ]
+      }
+    ]
+  })
+}
+
+# Dedicated least-privilege IAM user for the AngelOne demo app's S3 vault
+resource "aws_iam_user" "angelone_app_user" {
+  name = "angelone-demo-app"
+}
+
+resource "aws_iam_access_key" "angelone_app_key" {
+  user = aws_iam_user.angelone_app_user.name
+}
+
+resource "aws_iam_user_policy" "angelone_app_policy" {
+  name = "angelone-vault-rw"
+  user = aws_iam_user.angelone_app_user.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:ListBucket"
+        ]
+        Resource = [
+          aws_s3_bucket.angelone_vault_bucket.arn,
+          "${aws_s3_bucket.angelone_vault_bucket.arn}/*"
         ]
       }
     ]

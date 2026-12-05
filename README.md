@@ -8,14 +8,50 @@ This project is the initial component of an enterprise-style AI-Driven Cloud Dat
 * **Scikit-Learn**: Trains and infers the Isolation Forest machine learning model.
 * **Terraform**: Infrastructure-as-code to deploy AWS CloudTrail logging to an S3 bucket (for future real-world integration).
 
-## AWS Infrastructure Setup
+## AWS Infrastructure Setup (`cloud-sentinel-new` profile, `ap-south-1`)
 
-If you want to deploy the AWS resources to start capturing real CloudTrail logs:
-1. `cd terraform`
-2. `terraform init`
-3. `terraform apply`
+Terraform is configured in [terraform/variables.tf](terraform/variables.tf) to default to `aws_profile = "cloud-sentinel-new"` and `aws_region = "ap-south-1"`.
 
-*(Note: Data Events are enabled for S3 objects, which may incur AWS costs).*
+1. Verify your active AWS profile:
+   ```bash
+   AWS_PROFILE=cloud-sentinel-new aws sts get-caller-identity
+   ```
+2. Deploy CloudTrail, the CloudTrail S3 bucket, the AngelOne Vault S3 bucket, and least-privilege IAM users:
+   ```bash
+   cd terraform
+   terraform init
+   terraform apply
+   ```
+3. Copy outputs into `ml-service/.env` and `angelone-app/.env` (see `.env.example` in each folder):
+   ```bash
+   terraform output cloudtrail_bucket_name
+   terraform output angelone_vault_bucket_name
+   terraform output ml_service_access_key
+   terraform output -raw ml_service_secret_key
+   ```
+
+## Running the Real-Time End-to-End Stack
+
+Open 3 terminals:
+
+1. **CloudSentinel ML & SSE Streaming Backend (port 8000):**
+   ```bash
+   cd ml-service
+   source venv/bin/activate
+   uvicorn app.main:app --reload --port 8000
+   ```
+2. **AngelOne Pulse Target Brokerage App (port 8001):**
+   ```bash
+   cd angelone-app
+   ../ml-service/venv/bin/uvicorn app.main:app --reload --port 8001
+   ```
+   *(Runs against your real `ANGELONE_VAULT_BUCKET` on AWS S3 if configured in `angelone-app/.env`, or automatically falls back to `angelone-app/local_vault/`.)*
+3. **CloudSentinel AI Dashboard (Vite/React):**
+   ```bash
+   cd frontend
+   npm run dev
+   ```
+   Open the dashboard and AngelOne Pulse (`http://127.0.0.1:8001`) side by side — every trade or S3 KYC download streams to CloudSentinel in real time via SSE.
 
 ## ML Service Setup
 

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AngelOne Pulse · Live Brokerage & S3 Vault</title>
+  <style>
+    :root {
+      --bg: #080b12;
+      --panel: #111623;
+      --border: rgba(255,255,255,0.08);
+      --text: #f4f4f5;
+      --muted: #9ca3af;
+      --accent: #3b82f6;
+      --green: #10b981;
+      --red: #f43f5e;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at 10% 10%, rgba(59,130,246,0.12), transparent 35%), var(--bg);
+      color: var(--text);
+      padding: 24px;
+      min-height: 100vh;
+    }
+    .container { max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo-pill {
+      width: 40px; height: 40px; border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb, #10b981);
+      display: flex; align-items: center; justify-content: center; font-weight: 800;
+    }
+    .badges { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .badge {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+    }
+    .badge.ok { color: var(--green); border-color: rgba(16,185,129,0.35); background: rgba(16,185,129,0.1); }
+    .badge.warn { color: var(--amber); border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.1); }
+    .badge.danger { color: var(--red); border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.12); }
+    select, button {
+      font-family: inherit; font-size: 14px; border-radius: 10px; border: 1px solid var(--border);
+      padding: 9px 14px; color: var(--text); background: #182032; cursor: pointer;
+    }
+    button:hover { filter: brightness(1.12); }
+    .btn-primary { background: var(--accent); border-color: transparent; font-weight: 600; }
+    .btn-green { background: #059669; border-color: transparent; font-weight: 600; }
+    .btn-danger { background: #e11d48; border-color: transparent; font-weight: 600; }
+    .btn-amber { background: #d97706; border-color: transparent; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1.1fr 1.4fr; gap: 20px; }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    h2 { font-size: 16px; margin-bottom: 14px; color: #e4e4e7; }
+    .row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.03); margin-bottom: 8px;
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+    .up { color: var(--green); font-weight: 600; }
+    .down { color: var(--red); font-weight: 600; }
+    .scenario-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .result-box {
+      padding: 14px; border-radius: 12px; border: 1px solid var(--border);
+      background: rgba(255,255,255,0.03); font-size: 13px; line-height: 1.5;
+    }
+    .result-box.blocked { border-color: rgba(244,63,94,0.5); background: rgba(244,63,94,0.09); }
+    .result-box.allowed { border-color: rgba(16,185,129,0.45); background: rgba(16,185,129,0.08); }
+    .doc-actions { display: flex; gap: 8px; align-items: center; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card header">
+      <div class="brand">
+        <div class="logo-pill">A1</div>
+        <div>
+          <div style="font-size:18px;font-weight:700;">AngelOne Pulse <span class="muted">· Target Workload</span></div>
+          <div class="muted">Real-time Brokerage &amp; S3 KYC Vault wired to CloudSentinel AI</div>
+        </div>
+      </div>
+      <div class="badges">
+        <span id="vaultBadge" class="badge">Vault: Checking...</span>
+        <span id="sentinelBadge" class="badge">CloudSentinel: Checking...</span>
+        <span id="frozenBadge" class="badge ok">Session: Active</span>
+        <select id="userSelect" onchange="loadPortfolio()">
+          <option value="trader-aarav">Aarav Mehta (Retail Trader)</option>
+          <option value="trader-priya">Priya Sharma (HNI Trader)</option>
+          <option value="ops-vikram">Vikram Nair (Backoffice Admin)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>One-Click Real-Time Test Scenarios (Streams Instantly to CloudSentinel)</h2>
+      <div class="scenario-grid">
+        <button class="btn-green" onclick="runScenario('normal_trade')">Normal Market Trade (RELIANCE)</button>
+        <button class="btn-primary" onclick="runScenario('contract_note_download')">Download Contract Note</button>
+        <button class="btn-amber" onclick="runScenario('low_and_slow_drip')">Low &amp; Slow KYC Drip (5x Burst)</button>
+        <button class="btn-danger" onclick="runScenario('account_takeover')">Account Takeover (02:30 New IP)</button>
+        <button class="btn-danger" onclick="runScenario('insider_kyc_exfil')">Insider Mass KYC Leak (6.4 GB)</button>
+      </div>
+      <div id="resultBox" class="result-box" style="margin-top:14px;">
+        Click any action above or use the Watchlist / S3 Vault below. CloudSentinel evaluates and streams the event in real time.
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>NSE Watchlist &amp; Quick Trade</h2>
+        <div id="watchlist"></div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+          <h2 style="margin:0;">Holdings &amp; AWS S3 Document Vault</h2>
+          <button onclick="seedVault()">Seed Vault Files</button>
+        </div>
+        <div id="holdings" style="margin-bottom:16px;"></div>
+        <h2>S3 KYC &amp; Contract Note Vault</h2>
+        <div id="vaultDocs"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function refreshStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        const vaultEl = document.getElementById('vaultBadge');
+        vaultEl.textContent = data.vaultMode === 'aws-s3' ? `AWS S3: ${data.vaultBucket}` : 'Vault: Local S3 Sim';
+        vaultEl.className = `badge ${data.vaultMode === 'aws-s3' ? 'ok' : 'warn'}`;
+
+        const sentEl = document.getElementById('sentinelBadge');
+        sentEl.textContent = data.sentinelConnected ? 'CloudSentinel: Connected (Live)' : 'CloudSentinel: Offline (8000)';
+        sentEl.className = `badge ${data.sentinelConnected ? 'ok' : 'danger'}`;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function loadPortfolio() {
+      const userId = document.getElementById('userSelect').value;
+      const res = await fetch(`/api/portfolio/${userId}`);
+      const data = await res.json();
+
+      const frozenEl = document.getElementById('frozenBadge');
+      if (data.frozen) {
+        frozenEl.textContent = 'Session: FROZEN BY SENTINEL';
+        frozenEl.className = 'badge danger';
+      } else {
+        frozenEl.textContent = 'Session: Active';
+        frozenEl.className = 'badge ok';
+      }
+
+      document.getElementById('watchlist').innerHTML = data.watchlist.map(w => `
+        <div class="row">
+          <div>
+            <strong>${w.symbol}</strong>
+            <div class="muted">NSE Equity / Index</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div style="text-align:right;">
+              <div>₹${w.ltp.toLocaleString()}</div>
+              <div class="${w.change.startsWith('+') ? 'up' : 'down'}">${w.change}</div>
+            </div>
+            <button class="btn-green" onclick="placeOrder('${w.symbol}', ${w.ltp})">Buy 1</button>
+          </div>
+        </div>
+      `).join('');
+
+      document.getElementById('holdings').innerHTML = data.profile.holdings.length
+        ? data.profile.holdings.map(h => `
+            <div class="row">
+              <div><strong>${h.symbol}</strong> <span class="muted">Qty ${h.qty}</span></div>
+              <div>Avg ₹${h.avg} → <strong>₹${h.ltp}</strong></div>
+            </div>
+          `).join('')
+        : '<div class="muted">Backoffice Admin account (no personal equity holdings).</div>';
+
+      document.getElementById('vaultDocs').innerHTML = data.documents.map(d => `
+        <div class="row">
+          <div>
+            <strong>${d.label}</strong>
+            <div class="muted">${d.key} · ${d.sensitive ? 'PII_CRITICAL' : 'STANDARD'}</div>
+          </div>
+          <div class="doc-actions">
+            <button class="btn-primary" onclick="accessDoc('${d.key}')">Download</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderResult(payload) {
+      const box = document.getElementById('resultBox');
+      const sentinel = payload.sentinel || (payload.detail && payload.detail.sentinel);
+      if (!sentinel) {
+        box.className = 'result-box';
+        box.textContent = JSON.stringify(payload, null, 2);
+        return;
+      }
+      const blocked = sentinel.policyAction === 'BLOCK' || payload.allowed === false;
+      box.className = `result-box ${blocked ? 'blocked' : 'allowed'}`;
+      const reasons = (sentinel.explanation && sentinel.explanation.length)
+        ? sentinel.explanation.join(' • ')
+        : 'Behavior conforms to baseline.';
+      box.innerHTML = `
+        <div><strong>Verdict:</strong> ${sentinel.policyAction || 'ALLOW'} &nbsp;|&nbsp;
+        <strong>Risk Score:</strong> ${sentinel.anomalyScore}/100 &nbsp;|&nbsp;
+        <strong>Classification:</strong> ${sentinel.dataClassification || 'INTERNAL'}</div>
+        <div style="margin-top:4px;"><strong>Evidence:</strong> ${reasons}</div>
+      `;
+      loadPortfolio();
+    }
+
+    async function placeOrder(symbol, price) {
+      const userId = document.getElementById('userSelect').value;
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, symbol, side: 'BUY', qty: 1, price })
+      });
+      renderResult(await res.json());
+    }
+
+    async function accessDoc(docKey) {
+      const userId = document.getElementById('userSelect').value;
+      const res = await fetch('/api/vault/access', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, doc_key: docKey })
+      });
+      renderResult(await res.json());
+    }
+
+    async function seedVault() {
+      const res = await fetch('/api/vault/seed', { method: 'POST' });
+      const data = await res.json();
+      document.getElementById('resultBox').className = 'result-box allowed';
+      document.getElementById('resultBox').textContent = `Seeded ${data.seeded} files into vault.`;
+    }
+
+    async function runScenario(scenario) {
+      const userId = document.getElementById('userSelect').value;
+      const res = await fetch('/api/simulate/scenario', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, scenario })
+      });
+      renderResult(await res.json());
+    }
+
+    refreshStatus();
+    loadPortfolio();
+    setInterval(refreshStatus, 5000);
+  </script>
+</body>
+</html>

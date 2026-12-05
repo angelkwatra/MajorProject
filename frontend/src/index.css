@@ -354,4 +354,87 @@ h2 {
   height: 300px;
   color: var(--text-secondary);
   font-size: 1.1rem;
+  text-align: center;
+  padding: 1rem;
+}
+
+.subtitle {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.control-btn.neutral {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-color);
+}
+
+.control-btn.neutral:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.sync-banner,
+.frozen-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.9rem 1.25rem;
+  flex-wrap: wrap;
+}
+
+.frozen-banner {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.08);
+}
+
+.pill {
+  display: inline-block;
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(244, 63, 94, 0.15);
+  color: var(--danger-color);
+  margin-left: 4px;
+}
+
+.pill.subtle {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+
+.alert-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.mini-btn.ok {
+  border-color: rgba(16, 185, 129, 0.4);
+  color: var(--success-color);
+}
+
+.mini-btn.danger {
+  border-color: rgba(244, 63, 94, 0.45);
+  color: var(--danger-color);
 }
