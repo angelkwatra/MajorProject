@@ -21,7 +21,10 @@ load_dotenv(BASE_DIR / ".env")
 LOCAL_VAULT_DIR = BASE_DIR / "local_vault"
 LOCAL_VAULT_DIR.mkdir(parents=True, exist_ok=True)
 
-SENTINEL_URL = os.getenv("SENTINEL_URL", "http://127.0.0.1:8000").rstrip("/")
+_raw_sentinel_url = os.getenv("SENTINEL_URL", "http://127.0.0.1:8000").strip().rstrip("/")
+if _raw_sentinel_url and not _raw_sentinel_url.startswith(("http://", "https://")):
+    _raw_sentinel_url = f"http://{_raw_sentinel_url}"
+SENTINEL_URL = _raw_sentinel_url
 VAULT_BUCKET = os.getenv("ANGELONE_VAULT_BUCKET", "").strip()
 AWS_REGION = os.getenv("AWS_DEFAULT_REGION", "ap-south-1")
 
@@ -172,7 +175,7 @@ def _send_to_sentinel(event: dict, fail_closed: bool = True) -> dict:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=3) as resp:
+        with urllib.request.urlopen(req, timeout=10) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
         if fail_closed:
@@ -210,7 +213,7 @@ def _grant_step_up_in_sentinel(user_id: str, source_ip: str) -> dict:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=3) as resp:
+        with urllib.request.urlopen(req, timeout=10) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8")

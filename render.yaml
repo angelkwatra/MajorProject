@@ -22,7 +22,7 @@ services:
         fromService:
           type: web
           name: cloudsentinel-ml
-          property: url
+          envVarKey: RENDER_EXTERNAL_URL
 
   - type: web
     name: cloudsentinel-dashboard
@@ -35,9 +35,9 @@ services:
         fromService:
           type: web
           name: cloudsentinel-ml
-          property: url
+          envVarKey: RENDER_EXTERNAL_URL
       - key: VITE_ANGELONE_URL
         fromService:
           type: web
           name: angelone-pulse
-          property: url
+          envVarKey: RENDER_EXTERNAL_URL
