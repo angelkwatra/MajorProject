@@ -62,7 +62,19 @@ def train_model(output_path: str = None) -> str:
 
     print("Extracting baseline-normalized features...")
     extractor = FeatureExtractor()
-    df_features = extractor.extract_batch(df, DEFAULT_BASELINES)
+    rng = np.random.default_rng(123)
+    features_rows = []
+    for _, row in df.iterrows():
+        act = row.to_dict()
+        # Simulate normal 1-5 request bursts within 5 minutes (e.g. placing multiple trades)
+        normal_events_5m = int(rng.integers(1, 6))
+        ws = {
+            "eventsInWindow": normal_events_5m,
+            "sensitiveReadsInWindow": 0,
+            "bytesInWindow": act["bytes_transferred"] * normal_events_5m,
+        }
+        features_rows.append(extractor.extract_single(act, DEFAULT_BASELINES[act["user_id"]], window_stats=ws))
+    df_features = pd.DataFrame(features_rows)[extractor.feature_columns]
 
     print("Training Isolation Forest...")
     model = IsolationForest(n_estimators=200, contamination=0.01, random_state=42)

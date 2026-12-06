@@ -73,14 +73,18 @@ class DetectionService:
         if rapid_burst:
             final_score = min(100, max(final_score, 80))
 
-        # Per-user baseline guard when no rule signals or ML outlier fired
+        # Per-user baseline guard: normal non-sensitive activity within user's byte/object/rate bounds
         avg_bytes = max(1.0, float(baseline.get("average_bytes_transferred", 1000) or 1000))
+        avg_objs = max(1.0, float(baseline.get("average_objects_accessed", 1) or 1))
         if (
-            not is_ml_anomaly
+            not was_frozen
             and not any(signals.values())
             and int(activity.get("bytes_transferred", 0) or 0) <= avg_bytes * 5
+            and int(activity.get("objects_accessed", 1) or 1) <= avg_objs * 5
+            and window_stats["eventsInWindow"] < 15
         ):
             final_score = min(final_score, 35)
+            is_ml_anomaly = False
 
         if was_frozen:
             final_score = max(final_score, 95)

@@ -288,3 +288,65 @@ def test_step_up_otp_grant_allows_subsequent_read(detection_service):
         }
     )
     assert res2["policyAction"] == "ALLOW"
+
+
+def test_repeated_stock_buys_and_unfreeze_recovery(detection_service):
+    # Clicking Buy 1 five times in a row must remain ALLOW
+    for i in range(5):
+        res = detection_service.analyze(
+            {
+                "timestamp": f"2026-12-06T11:30:0{i}",
+                "user_id": "trader-aarav",
+                "user_role": "retail_trader",
+                "resource_id": "angelone-vault/orders/RELIANCE",
+                "resource_type": "BrokerageAPI",
+                "action": "PlaceOrder_BUY",
+                "source_ip": "103.21.58.12",
+                "bytes_transferred": 2400,
+                "objects_accessed": 1,
+                "sensitive_resource": False,
+                "success": True,
+                "source": "angelone-realtime",
+            }
+        )
+        assert res["policyAction"] == "ALLOW"
+        assert res["frozen"] is False
+
+    # Freeze via attack, unfreeze, then immediately buy again -> must stay ALLOW
+    atk = detection_service.analyze(
+        {
+            "timestamp": "2026-12-06T02:30:00",
+            "user_id": "trader-aarav",
+            "user_role": "retail_trader",
+            "resource_id": "angelone-vault/kyc-docs/pan-aadhaar-bundle.json",
+            "resource_type": "S3",
+            "action": "GetObject",
+            "source_ip": "185.220.101.45",
+            "bytes_transferred": 6000000000,
+            "objects_accessed": 1800,
+            "sensitive_resource": True,
+            "success": True,
+            "source": "angelone-realtime",
+        }
+    )
+    assert atk["frozen"] is True
+
+    detection_service.baseline_service.unfreeze_user("trader-aarav")
+    after_unfreeze = detection_service.analyze(
+        {
+            "timestamp": "2026-12-06T11:35:00",
+            "user_id": "trader-aarav",
+            "user_role": "retail_trader",
+            "resource_id": "angelone-vault/orders/TCS",
+            "resource_type": "BrokerageAPI",
+            "action": "PlaceOrder_BUY",
+            "source_ip": "103.21.58.12",
+            "bytes_transferred": 2400,
+            "objects_accessed": 1,
+            "sensitive_resource": False,
+            "success": True,
+            "source": "angelone-realtime",
+        }
+    )
+    assert after_unfreeze["policyAction"] == "ALLOW"
+    assert after_unfreeze["frozen"] is False

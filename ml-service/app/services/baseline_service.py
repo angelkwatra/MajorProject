@@ -161,6 +161,7 @@ class BaselineService:
 
     def unfreeze_user(self, user_id: str) -> None:
         self.frozen_users.discard(user_id)
+        self.recent_activity.pop(user_id, None)
         self.storage.clear_user_frozen(user_id)
 
     def is_user_frozen(self, user_id: str) -> bool:
