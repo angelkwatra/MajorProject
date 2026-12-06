@@ -8,6 +8,7 @@ env/
 .venv/
 ml-service/models/*.joblib
 ml-service/data/*.csv
+ml-service/data/*.db*
 angelone-app/local_vault/
 
 # Node / Frontend

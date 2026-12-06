@@ -131,16 +131,21 @@ class CloudTrailIngestionService:
 
         return pd.DataFrame(all_events)
 
-    def fetch_local_replay_logs(self, replay_dir: Optional[str] = None) -> pd.DataFrame:
+    def fetch_local_replay_logs(
+        self, replay_dir: Optional[str] = None, create_default_if_missing: bool = True
+    ) -> pd.DataFrame:
         """Parses local CloudTrail .json.gz replay fixtures when no active AWS account is connected."""
         target_dir = Path(replay_dir) if replay_dir else Path(__file__).resolve().parents[2] / "data" / "cloudtrail_replay"
         target_dir.mkdir(parents=True, exist_ok=True)
         gz_files = sorted(target_dir.glob("*.json.gz"))
-        if not gz_files:
+        if not gz_files and create_default_if_missing:
             sample_path = target_dir / "sample_cloudtrail.json.gz"
             with gzip.open(sample_path, "wt", encoding="utf-8") as f:
                 json.dump(_default_replay_records(), f)
             gz_files = [sample_path]
+
+        if not gz_files:
+            return pd.DataFrame()
 
         all_events: List[dict] = []
         for path in gz_files:

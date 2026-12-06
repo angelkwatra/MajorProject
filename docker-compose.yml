@@ -1,0 +1,33 @@
+services:
+  ml-service:
+    build: ./ml-service
+    ports:
+      - "8000:8000"
+    environment:
+      - CLOUDTRAIL_POLL_INTERVAL_SECONDS=45
+    volumes:
+      - ml_data:/app/data
+
+  angelone-app:
+    build: ./angelone-app
+    ports:
+      - "8001:8001"
+    environment:
+      - SENTINEL_URL=http://ml-service:8000
+    depends_on:
+      - ml-service
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE: http://localhost:8000
+        VITE_ANGELONE_URL: http://localhost:8001
+    ports:
+      - "5173:80"
+    depends_on:
+      - ml-service
+      - angelone-app
+
+volumes:
+  ml_data:

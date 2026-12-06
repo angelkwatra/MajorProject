@@ -1,5 +1,6 @@
 import pytest
 from app.services.detection_service import DetectionService
+from app.services.storage_service import StorageService
 import os
 import subprocess
 import sys
@@ -11,9 +12,10 @@ def setup_model():
     subprocess.run([sys.executable, train_script], check=True)
 
 @pytest.fixture
-def detection_service():
+def detection_service(tmp_path):
     model_path = os.path.join(os.path.dirname(__file__), '../models/isolation_forest.joblib')
-    return DetectionService(model_path)
+    storage = StorageService(db_path=str(tmp_path / "test_cloudsentinel.db"))
+    return DetectionService(model_path, storage=storage)
 
 def test_normal_activity(detection_service):
     activity = {
@@ -166,7 +168,7 @@ def test_rapid_burst_low_and_slow_detection(detection_service):
 def test_soar_freeze_and_false_positive_feedback(detection_service):
     from app.services.stream_service import EventStreamManager
 
-    stream = EventStreamManager()
+    stream = EventStreamManager(storage=detection_service.storage)
     activity = {
         "timestamp": "2026-12-05T02:30:00",
         "user_id": "ops-vikram",
@@ -184,9 +186,105 @@ def test_soar_freeze_and_false_positive_feedback(detection_service):
     res = detection_service.analyze(activity)
     stream.publish(res)
     assert res["frozen"] is True
+    assert res["incidentId"] is not None
+    assert len(res["recommendedActions"]) >= 1
     assert detection_service.baseline_service.is_user_frozen("ops-vikram") is True
 
     detection_service.baseline_service.record_feedback(res, "false_positive")
     assert detection_service.baseline_service.is_user_frozen("ops-vikram") is False
     assert "198.51.100.42" in detection_service.baseline_service.get_user_baseline("ops-vikram")["known_ips"]
     assert stream.get_stats()["totalAnomalies"] == 1
+
+
+def test_sqlite_persistence_and_incident_correlation(tmp_path):
+    from app.services.stream_service import EventStreamManager
+
+    db_file = str(tmp_path / "persist.db")
+    model_path = os.path.join(os.path.dirname(__file__), "../models/isolation_forest.joblib")
+
+    svc1 = DetectionService(model_path, storage=StorageService(db_path=db_file))
+    ev1 = svc1.analyze(
+        {
+            "timestamp": "2026-12-06T02:10:00",
+            "user_id": "trader-aarav",
+            "user_role": "retail_trader",
+            "resource_id": "angelone-vault/kyc-docs/pan-aadhaar-bundle.json",
+            "resource_type": "S3",
+            "action": "GetObject",
+            "source_ip": "185.220.101.45",
+            "bytes_transferred": 240000,
+            "objects_accessed": 1,
+            "sensitive_resource": True,
+            "success": True,
+            "source": "angelone-realtime",
+        }
+    )
+    ev2 = svc1.analyze(
+        {
+            "timestamp": "2026-12-06T02:15:00",
+            "user_id": "trader-aarav",
+            "user_role": "retail_trader",
+            "resource_id": "angelone-vault/kyc-docs/pan-aadhaar-bundle.json",
+            "resource_type": "S3",
+            "action": "GetObject",
+            "source_ip": "185.220.101.45",
+            "bytes_transferred": 6000000000,
+            "objects_accessed": 2000,
+            "sensitive_resource": True,
+            "success": True,
+            "source": "angelone-realtime",
+        }
+    )
+    assert ev1["incidentId"] == ev2["incidentId"]
+
+    # Simulate service restart using a brand new StorageService & EventStreamManager on same DB
+    svc2 = DetectionService(model_path, storage=StorageService(db_path=db_file))
+    stream2 = EventStreamManager(storage=svc2.storage)
+    assert svc2.baseline_service.is_user_frozen("trader-aarav") is True
+    assert stream2.get_stats()["totalEvents"] == 2
+    inc = svc2.storage.get_incident(ev2["incidentId"])
+    assert inc is not None
+    assert inc["eventCount"] == 2
+    assert len(inc["timeline"]) == 2
+    assert inc["containment"]["mode"] == "aws-sandbox-dry-run"
+
+
+def test_step_up_otp_grant_allows_subsequent_read(detection_service):
+    # First sensitive KYC access from known IP triggers STEP_UP_OTP
+    res1 = detection_service.analyze(
+        {
+            "timestamp": "2026-12-06T11:30:00",
+            "user_id": "trader-aarav",
+            "user_role": "retail_trader",
+            "resource_id": "angelone-vault/kyc-docs/pan-aadhaar-bundle.json",
+            "resource_type": "S3",
+            "action": "GetObject",
+            "source_ip": "103.21.58.12",
+            "bytes_transferred": 200000,
+            "objects_accessed": 1,
+            "sensitive_resource": True,
+            "success": True,
+            "source": "angelone-realtime",
+        }
+    )
+    assert res1["policyAction"] == "STEP_UP_OTP"
+
+    # After OTP verification grant, repeat read is allowed
+    detection_service.baseline_service.grant_step_up("trader-aarav", "103.21.58.12", ttl_minutes=15)
+    res2 = detection_service.analyze(
+        {
+            "timestamp": "2026-12-06T11:31:00",
+            "user_id": "trader-aarav",
+            "user_role": "retail_trader",
+            "resource_id": "angelone-vault/kyc-docs/pan-aadhaar-bundle.json",
+            "resource_type": "S3",
+            "action": "GetObject",
+            "source_ip": "103.21.58.12",
+            "bytes_transferred": 200000,
+            "objects_accessed": 1,
+            "sensitive_resource": True,
+            "success": True,
+            "source": "angelone-realtime",
+        }
+    )
+    assert res2["policyAction"] == "ALLOW"

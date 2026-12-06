@@ -25,15 +25,8 @@
       min-height: 100vh;
     }
     .container { max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
-    }
-    .header {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;
-    }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
+    .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
     .brand { display: flex; align-items: center; gap: 12px; }
     .logo-pill {
       width: 40px; height: 40px; border-radius: 12px;
@@ -48,10 +41,11 @@
     .badge.ok { color: var(--green); border-color: rgba(16,185,129,0.35); background: rgba(16,185,129,0.1); }
     .badge.warn { color: var(--amber); border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.1); }
     .badge.danger { color: var(--red); border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.12); }
-    select, button {
+    select, button, input {
       font-family: inherit; font-size: 14px; border-radius: 10px; border: 1px solid var(--border);
-      padding: 9px 14px; color: var(--text); background: #182032; cursor: pointer;
+      padding: 9px 14px; color: var(--text); background: #182032;
     }
+    button { cursor: pointer; }
     button:hover { filter: brightness(1.12); }
     .btn-primary { background: var(--accent); border-color: transparent; font-weight: 600; }
     .btn-green { background: #059669; border-color: transparent; font-weight: 600; }
@@ -67,14 +61,19 @@
     .muted { color: var(--muted); font-size: 12px; }
     .up { color: var(--green); font-weight: 600; }
     .down { color: var(--red); font-weight: 600; }
-    .scenario-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .scenario-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
     .result-box {
       padding: 14px; border-radius: 12px; border: 1px solid var(--border);
       background: rgba(255,255,255,0.03); font-size: 13px; line-height: 1.5;
     }
     .result-box.blocked { border-color: rgba(244,63,94,0.5); background: rgba(244,63,94,0.09); }
+    .result-box.otp { border-color: rgba(245,158,11,0.5); background: rgba(245,158,11,0.09); }
     .result-box.allowed { border-color: rgba(16,185,129,0.45); background: rgba(16,185,129,0.08); }
-    .doc-actions { display: flex; gap: 8px; align-items: center; }
+    .otp-panel {
+      margin-top: 12px; padding: 14px; border-radius: 12px;
+      border: 1px solid rgba(245,158,11,0.45); background: rgba(245,158,11,0.08);
+      display: none; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
   </style>
 </head>
 <body>
@@ -83,8 +82,8 @@
       <div class="brand">
         <div class="logo-pill">A1</div>
         <div>
-          <div style="font-size:18px;font-weight:700;">AngelOne Pulse <span class="muted">· Target Workload</span></div>
-          <div class="muted">Real-time Brokerage &amp; S3 KYC Vault wired to CloudSentinel AI</div>
+          <div style="font-size:18px;font-weight:700;">AngelOne Pulse <span class="muted">· Pre-Fetch Guarded Workload</span></div>
+          <div class="muted">Fail-Closed S3/Vault Protection + Step-Up OTP wired to CloudSentinel AI</div>
         </div>
       </div>
       <div class="badges">
@@ -100,16 +99,29 @@
     </div>
 
     <div class="card">
-      <h2>One-Click Real-Time Test Scenarios (Streams Instantly to CloudSentinel)</h2>
+      <h2>Real-Time Security &amp; Step-Up OTP Scenarios</h2>
       <div class="scenario-grid">
         <button class="btn-green" onclick="runScenario('normal_trade')">Normal Market Trade (RELIANCE)</button>
         <button class="btn-primary" onclick="runScenario('contract_note_download')">Download Contract Note</button>
+        <button class="btn-amber" onclick="runScenario('step_up_kyc_download')">Sensitive KYC Read (Step-Up OTP)</button>
         <button class="btn-amber" onclick="runScenario('low_and_slow_drip')">Low &amp; Slow KYC Drip (5x Burst)</button>
         <button class="btn-danger" onclick="runScenario('account_takeover')">Account Takeover (02:30 New IP)</button>
         <button class="btn-danger" onclick="runScenario('insider_kyc_exfil')">Insider Mass KYC Leak (6.4 GB)</button>
       </div>
+
+      <div id="otpPanel" class="otp-panel">
+        <div>
+          <strong>Step-Up OTP Required</strong>
+          <div id="otpHint" class="muted">Enter the 6-digit verification code to unlock the file.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="otpInput" type="text" maxlength="6" placeholder="6-digit OTP" style="width:140px;" />
+          <button class="btn-amber" onclick="submitOtp()">Verify &amp; Download</button>
+        </div>
+      </div>
+
       <div id="resultBox" class="result-box" style="margin-top:14px;">
-        Click any action above or use the Watchlist / S3 Vault below. CloudSentinel evaluates and streams the event in real time.
+        Pre-fetch authorization is active: CloudSentinel scores every request BEFORE data is read from S3/vault (and fails closed if CloudSentinel is offline).
       </div>
     </div>
 
@@ -121,17 +133,19 @@
 
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-          <h2 style="margin:0;">Holdings &amp; AWS S3 Document Vault</h2>
+          <h2 style="margin:0;">Holdings &amp; Protected Document Vault</h2>
           <button onclick="seedVault()">Seed Vault Files</button>
         </div>
         <div id="holdings" style="margin-bottom:16px;"></div>
-        <h2>S3 KYC &amp; Contract Note Vault</h2>
+        <h2>Vault Documents</h2>
         <div id="vaultDocs"></div>
       </div>
     </div>
   </div>
 
   <script>
+    let activeChallengeId = null;
+
     async function refreshStatus() {
       try {
         const res = await fetch('/api/status');
@@ -141,7 +155,7 @@
         vaultEl.className = `badge ${data.vaultMode === 'aws-s3' ? 'ok' : 'warn'}`;
 
         const sentEl = document.getElementById('sentinelBadge');
-        sentEl.textContent = data.sentinelConnected ? 'CloudSentinel: Connected (Live)' : 'CloudSentinel: Offline (8000)';
+        sentEl.textContent = data.sentinelConnected ? 'CloudSentinel: Connected (Fail-Closed)' : 'CloudSentinel: Offline (Fail-Closed Active)';
         sentEl.className = `badge ${data.sentinelConnected ? 'ok' : 'danger'}`;
       } catch (e) {
         console.error(e);
@@ -193,30 +207,44 @@
             <strong>${d.label}</strong>
             <div class="muted">${d.key} · ${d.sensitive ? 'PII_CRITICAL' : 'STANDARD'}</div>
           </div>
-          <div class="doc-actions">
-            <button class="btn-primary" onclick="accessDoc('${d.key}')">Download</button>
-          </div>
+          <button class="btn-primary" onclick="accessDoc('${d.key}')">Download</button>
         </div>
       `).join('');
     }
 
     function renderResult(payload) {
       const box = document.getElementById('resultBox');
+      const otpPanel = document.getElementById('otpPanel');
+
+      if (payload.otpRequired) {
+        activeChallengeId = payload.challengeId;
+        otpPanel.style.display = 'flex';
+        document.getElementById('otpHint').textContent = `Demo Step-Up OTP Code: ${payload.demoOtp} (3 attempts max, file NOT fetched yet)`;
+        document.getElementById('otpInput').value = '';
+      } else {
+        activeChallengeId = null;
+        otpPanel.style.display = 'none';
+      }
+
       const sentinel = payload.sentinel || (payload.detail && payload.detail.sentinel);
       if (!sentinel) {
-        box.className = 'result-box';
-        box.textContent = JSON.stringify(payload, null, 2);
+        box.className = 'result-box blocked';
+        box.textContent = (payload.detail && payload.detail.message) || JSON.stringify(payload, null, 2);
         return;
       }
-      const blocked = sentinel.policyAction === 'BLOCK' || payload.allowed === false;
-      box.className = `result-box ${blocked ? 'blocked' : 'allowed'}`;
+
+      const policy = sentinel.policyAction || 'ALLOW';
+      const blocked = policy === 'BLOCK';
+      const isOtp = policy === 'STEP_UP_OTP' && !payload.otpVerified;
+      box.className = `result-box ${blocked ? 'blocked' : isOtp ? 'otp' : 'allowed'}`;
       const reasons = (sentinel.explanation && sentinel.explanation.length)
         ? sentinel.explanation.join(' • ')
         : 'Behavior conforms to baseline.';
+      const preFetchNote = payload.preFetchBlocked ? ' | Data Retrieved: NO (Pre-Fetch Guarded)' : ' | Data Retrieved: YES';
       box.innerHTML = `
-        <div><strong>Verdict:</strong> ${sentinel.policyAction || 'ALLOW'} &nbsp;|&nbsp;
+        <div><strong>Verdict:</strong> ${policy}${payload.otpVerified ? ' (OTP Verified)' : ''} &nbsp;|&nbsp;
         <strong>Risk Score:</strong> ${sentinel.anomalyScore}/100 &nbsp;|&nbsp;
-        <strong>Classification:</strong> ${sentinel.dataClassification || 'INTERNAL'}</div>
+        <strong>Class:</strong> ${sentinel.dataClassification || 'INTERNAL'}${preFetchNote}</div>
         <div style="margin-top:4px;"><strong>Evidence:</strong> ${reasons}</div>
       `;
       loadPortfolio();
@@ -247,6 +275,17 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId, doc_key: docKey })
+      });
+      renderResult(await safeJson(res));
+    }
+
+    async function submitOtp() {
+      if (!activeChallengeId) return;
+      const otp = document.getElementById('otpInput').value;
+      const res = await fetch('/api/auth/otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challenge_id: activeChallengeId, otp })
       });
       renderResult(await safeJson(res));
     }

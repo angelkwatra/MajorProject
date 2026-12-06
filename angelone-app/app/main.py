@@ -1,11 +1,13 @@
 import json
 import os
+import secrets
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 import boto3
 from dotenv import load_dotenv
@@ -69,20 +71,26 @@ WATCHLIST = [
 SAMPLE_DOCUMENTS = {
     "contract-notes/2026-12-contract-note.json": {
         "sensitive": False,
+        "estimated_bytes": 148000,
         "label": "Daily Contract Note (PDF/JSON)",
         "payload": {"docType": "ContractNote", "exchange": "NSE", "trades": 3, "netValue": 142500},
     },
     "kyc-docs/pan-aadhaar-bundle.json": {
         "sensitive": True,
+        "estimated_bytes": 240000,
         "label": "Customer KYC & PAN Vault",
         "payload": {"docType": "KYC_PII", "records": 500, "classification": "SEBI_DPDP_CRITICAL"},
     },
     "market-reports/nifty-outlook.json": {
         "sensitive": False,
+        "estimated_bytes": 95000,
         "label": "NSE Market Research Report",
         "payload": {"docType": "Research", "index": "NIFTY50", "sentiment": "Bullish"},
     },
 }
+
+# In-memory OTP challenge store for step-up authentication
+PENDING_OTPS: Dict[str, dict] = {}
 
 
 def _build_s3_client():
@@ -129,6 +137,7 @@ def _vault_put(key: str, data: dict) -> dict:
 
 
 def _vault_get(key: str) -> dict:
+    """Called ONLY after CloudSentinel authorizes the request (pre-fetch prevention)."""
     global aws_s3_active
     if s3_client and VAULT_BUCKET and aws_s3_active:
         try:
@@ -155,7 +164,7 @@ def _vault_get(key: str) -> dict:
     return {"storage": "local-vault", "bucket": "local_vault/", "key": key, "bytes": len(body)}
 
 
-def _send_to_sentinel(event: dict) -> dict:
+def _send_to_sentinel(event: dict, fail_closed: bool = True) -> dict:
     req = urllib.request.Request(
         f"{SENTINEL_URL}/api/v1/anomaly/analyze",
         data=json.dumps(event).encode("utf-8"),
@@ -165,16 +174,52 @@ def _send_to_sentinel(event: dict) -> dict:
     try:
         with urllib.request.urlopen(req, timeout=3) as resp:
             return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.URLError as exc:
+    except Exception as exc:
+        if fail_closed:
+            return {
+                "userId": event["user_id"],
+                "anomalyScore": 100,
+                "isAnomaly": True,
+                "policyAction": "BLOCK",
+                "frozen": False,
+                "sentinelOffline": True,
+                "dataClassification": "PII_CRITICAL" if event.get("sensitive_resource") else "INTERNAL",
+                "explanation": [
+                    f"Fail-Closed Enforcement: CloudSentinel security engine is unreachable ({exc}). Access denied."
+                ],
+                "recommendedActions": [
+                    "Restore CloudSentinel ML service on port 8000 before retrying sensitive operations."
+                ],
+            }
         return {
             "userId": event["user_id"],
             "anomalyScore": 0,
             "isAnomaly": False,
             "policyAction": "ALLOW",
             "frozen": False,
-            "explanation": [f"CloudSentinel offline ({exc.reason})"],
             "sentinelOffline": True,
+            "explanation": [f"CloudSentinel offline ({exc})"],
         }
+
+
+def _grant_step_up_in_sentinel(user_id: str, source_ip: str) -> dict:
+    req = urllib.request.Request(
+        f"{SENTINEL_URL}/api/v1/users/{user_id}/step-up-verify",
+        data=json.dumps({"source_ip": source_ip, "ttl_minutes": 15}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8")
+        raise HTTPException(status_code=exc.code, detail=detail)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Fail-Closed: Cannot register Step-Up OTP verification while CloudSentinel is offline ({exc}).",
+        )
 
 
 def _check_sentinel_user_status(user_id: str) -> bool:
@@ -187,7 +232,6 @@ def _check_sentinel_user_status(user_id: str) -> bool:
 
 
 def _now_market_hour_iso() -> str:
-    # Use today's date at 11:30 IST (+05:30) for predictable normal market-hours demo events
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     return f"{today}T11:30:00"
 
@@ -219,9 +263,19 @@ class VaultAccessRequest(BaseModel):
     unusual_hour: bool = False
 
 
+class OtpVerifyRequest(BaseModel):
+    challenge_id: str
+    otp: str
+
+
 class ScenarioRequest(BaseModel):
     user_id: str
     scenario: str
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "service": "angelone-pulse"}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -246,6 +300,8 @@ def app_status():
         "awsRegion": AWS_REGION,
         "sentinelUrl": SENTINEL_URL,
         "sentinelConnected": sentinel_ok,
+        "failClosed": True,
+        "preFetchGuard": True,
     }
 
 
@@ -286,20 +342,18 @@ def place_order(order: OrderRequest):
         "success": True,
         "source": "angelone-realtime",
     }
-    verdict = _send_to_sentinel(event)
+    verdict = _send_to_sentinel(event, fail_closed=True)
+    if verdict.get("sentinelOffline"):
+        raise HTTPException(
+            status_code=503,
+            detail={"message": "Order denied (Fail-Closed): CloudSentinel unavailable.", "sentinel": verdict},
+        )
     if verdict.get("policyAction") == "BLOCK":
         raise HTTPException(
             status_code=403,
-            detail={
-                "message": "Order blocked in real time by CloudSentinel AI.",
-                "sentinel": verdict,
-            },
+            detail={"message": "Order blocked in real time by CloudSentinel AI.", "sentinel": verdict},
         )
-    return {
-        "status": "EXECUTED",
-        "order": order.model_dump(),
-        "sentinel": verdict,
-    }
+    return {"status": "EXECUTED", "order": order.model_dump(), "sentinel": verdict}
 
 
 @app.post("/api/vault/seed")
@@ -314,15 +368,19 @@ def access_vault(req: VaultAccessRequest):
     if not persona:
         raise HTTPException(status_code=404, detail="Unknown trader persona")
 
-    doc_meta = SAMPLE_DOCUMENTS.get(req.doc_key, {"sensitive": "kyc" in req.doc_key.lower()})
-    vault_res = _vault_get(req.doc_key)
-
+    doc_meta = SAMPLE_DOCUMENTS.get(
+        req.doc_key, {"sensitive": "kyc" in req.doc_key.lower(), "estimated_bytes": 120000}
+    )
     ts = (
         f"{datetime.now(timezone.utc).strftime('%Y-%m-%d')}T02:30:00"
         if req.unusual_hour
         else _now_market_hour_iso()
     )
     resource_prefix = VAULT_BUCKET or "angelone-vault"
+    source_ip = req.source_ip or persona["default_ip"]
+    estimated_bytes = req.bytes_override if req.bytes_override is not None else doc_meta.get("estimated_bytes", 120000)
+
+    # 1. PRE-FETCH AUTHORIZATION: Score with CloudSentinel BEFORE retrieving any data from S3/disk.
     event = {
         "timestamp": ts,
         "user_id": req.user_id,
@@ -330,19 +388,141 @@ def access_vault(req: VaultAccessRequest):
         "resource_id": f"{resource_prefix}/{req.doc_key}",
         "resource_type": "S3",
         "action": req.action,
-        "source_ip": req.source_ip or persona["default_ip"],
-        "bytes_transferred": req.bytes_override if req.bytes_override is not None else vault_res["bytes"],
+        "source_ip": source_ip,
+        "bytes_transferred": estimated_bytes,
         "objects_accessed": req.objects_accessed,
         "sensitive_resource": bool(doc_meta["sensitive"]),
         "success": True,
         "source": "angelone-realtime",
     }
 
-    verdict = _send_to_sentinel(event)
-    blocked = verdict.get("policyAction") == "BLOCK"
+    verdict = _send_to_sentinel(event, fail_closed=True)
+    policy = verdict.get("policyAction", "BLOCK")
+
+    # 2. Fail-Closed or BLOCK: data was NEVER retrieved from S3/disk.
+    if verdict.get("sentinelOffline"):
+        raise HTTPException(
+            status_code=503,
+            detail={"message": "Vault access denied (Fail-Closed): CloudSentinel offline.", "sentinel": verdict},
+        )
+
+    if policy == "BLOCK":
+        return {
+            "allowed": False,
+            "preFetchBlocked": True,
+            "vault": None,
+            "sentinel": verdict,
+        }
+
+    # 3. STEP-UP OTP: Pause retrieval and issue 6-digit OTP challenge.
+    if policy == "STEP_UP_OTP":
+        now_utc = datetime.now(timezone.utc)
+        expired_ids = [
+            cid for cid, item in PENDING_OTPS.items()
+            if now_utc > datetime.fromisoformat(item["expires_at"])
+        ]
+        for cid in expired_ids:
+            PENDING_OTPS.pop(cid, None)
+
+        challenge_id = str(uuid.uuid4())
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        PENDING_OTPS[challenge_id] = {
+            "challenge_id": challenge_id,
+            "user_id": req.user_id,
+            "doc_key": req.doc_key,
+            "source_ip": source_ip,
+            "otp": otp_code,
+            "attempts_left": 3,
+            "expires_at": (now_utc + timedelta(minutes=5)).isoformat(),
+        }
+        return {
+            "allowed": False,
+            "otpRequired": True,
+            "challengeId": challenge_id,
+            "demoOtp": otp_code,
+            "preFetchBlocked": True,
+            "vault": None,
+            "sentinel": verdict,
+        }
+
+    # 4. ALLOW: Only now retrieve the document from AWS S3 or local vault.
+    vault_res = _vault_get(req.doc_key)
     return {
-        "allowed": not blocked,
-        "vault": None if blocked else vault_res,
+        "allowed": True,
+        "preFetchBlocked": False,
+        "vault": vault_res,
+        "sentinel": verdict,
+    }
+
+
+@app.post("/api/auth/otp/verify")
+def verify_otp(body: OtpVerifyRequest):
+    challenge = PENDING_OTPS.get(body.challenge_id)
+    if not challenge:
+        raise HTTPException(status_code=404, detail={"message": "OTP challenge not found or expired."})
+
+    if datetime.now(timezone.utc) > datetime.fromisoformat(challenge["expires_at"]):
+        PENDING_OTPS.pop(body.challenge_id, None)
+        raise HTTPException(status_code=410, detail={"message": "OTP challenge expired. Retry download."})
+
+    if body.otp.strip() != challenge["otp"]:
+        challenge["attempts_left"] -= 1
+        if challenge["attempts_left"] <= 0:
+            PENDING_OTPS.pop(body.challenge_id, None)
+            # Escalate repeated failed OTP attempts to CloudSentinel -> freezes user
+            verdict = _send_to_sentinel(
+                {
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "user_id": challenge["user_id"],
+                    "user_role": PERSONAS[challenge["user_id"]]["role"],
+                    "resource_id": f"angelone-vault/{challenge['doc_key']}",
+                    "resource_type": "AuthOTP",
+                    "action": "StepUpOTP_FailedExhausted",
+                    "source_ip": challenge["source_ip"],
+                    "bytes_transferred": 5000000000,
+                    "objects_accessed": 500,
+                    "sensitive_resource": True,
+                    "success": False,
+                    "source": "angelone-realtime",
+                },
+                fail_closed=True,
+            )
+            return {
+                "allowed": False,
+                "otpVerified": False,
+                "message": "3 failed OTP attempts — session escalated & frozen by CloudSentinel.",
+                "sentinel": verdict,
+            }
+        raise HTTPException(
+            status_code=401,
+            detail={"message": f"Invalid OTP. {challenge['attempts_left']} attempt(s) remaining."},
+        )
+
+    # OTP matched: register short-lived step-up grant in CloudSentinel and finally fetch data
+    PENDING_OTPS.pop(body.challenge_id, None)
+    _grant_step_up_in_sentinel(challenge["user_id"], challenge["source_ip"])
+    vault_res = _vault_get(challenge["doc_key"])
+    verdict = _send_to_sentinel(
+        {
+            "timestamp": _now_market_hour_iso(),
+            "user_id": challenge["user_id"],
+            "user_role": PERSONAS[challenge["user_id"]]["role"],
+            "resource_id": f"{VAULT_BUCKET or 'angelone-vault'}/{challenge['doc_key']}",
+            "resource_type": "S3",
+            "action": "GetObject_StepUpVerified",
+            "source_ip": challenge["source_ip"],
+            "bytes_transferred": vault_res["bytes"],
+            "objects_accessed": 1,
+            "sensitive_resource": True,
+            "success": True,
+            "source": "angelone-realtime",
+        },
+        fail_closed=True,
+    )
+    return {
+        "allowed": True,
+        "otpVerified": True,
+        "vault": vault_res,
         "sentinel": verdict,
     }
 
@@ -362,6 +542,17 @@ def run_scenario(req: ScenarioRequest):
                 user_id=req.user_id,
                 doc_key="contract-notes/2026-12-contract-note.json",
                 objects_accessed=1,
+            )
+        )
+
+    if req.scenario == "step_up_kyc_download":
+        return access_vault(
+            VaultAccessRequest(
+                user_id=req.user_id,
+                doc_key="kyc-docs/pan-aadhaar-bundle.json",
+                objects_accessed=1,
+                bytes_override=120000,
+                unusual_hour=False,
             )
         )
 
@@ -402,7 +593,7 @@ def run_scenario(req: ScenarioRequest):
                 )
             )
             verdicts.append(res)
-            time.sleep(0.15)
+            time.sleep(0.1)
         return {"allowed": verdicts[-1]["allowed"], "burstCount": len(verdicts), "sentinel": verdicts[-1]["sentinel"]}
 
     raise HTTPException(status_code=400, detail="Unknown scenario")

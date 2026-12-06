@@ -104,7 +104,21 @@ curl -X POST "http://127.0.0.1:8000/api/v1/anomaly/analyze" -H "Content-Type: ap
 }'
 ```
 
-### 4. Run Unit Tests
+### 4. Run Unit Tests & Ablation Benchmark
 ```bash
-pytest tests/
+python -m pytest tests/ -v
+python evaluate.py
 ```
+
+## Deployment Options
+
+### Option A: Docker Compose (Single Command)
+```bash
+docker compose up --build
+```
+- Dashboard: `http://localhost:5173`
+- AngelOne Pulse: `http://localhost:8001`
+- CloudSentinel ML API: `http://localhost:8000`
+
+### Option B: Render Blueprint (`render.yaml`)
+Push the repository to GitHub and deploy using [render.yaml](render.yaml) (Render automatically builds `cloudsentinel-ml`, `angelone-pulse`, and `cloudsentinel-dashboard` and injects `SENTINEL_URL`, `VITE_API_BASE`, and `VITE_ANGELONE_URL`).

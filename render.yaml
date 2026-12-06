@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: cloudsentinel-ml
+    runtime: python
+    rootDir: ml-service
+    buildCommand: pip install -r requirements.txt && python train.py && python evaluate.py
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: CLOUDTRAIL_POLL_INTERVAL_SECONDS
+        value: "45"
+
+  - type: web
+    name: angelone-pulse
+    runtime: python
+    rootDir: angelone-app
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: SENTINEL_URL
+        fromService:
+          type: web
+          name: cloudsentinel-ml
+          property: url
+
+  - type: web
+    name: cloudsentinel-dashboard
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE
+        fromService:
+          type: web
+          name: cloudsentinel-ml
+          property: url
+      - key: VITE_ANGELONE_URL
+        fromService:
+          type: web
+          name: angelone-pulse
+          property: url
