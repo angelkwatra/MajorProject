@@ -150,7 +150,8 @@ function App() {
       if (!res.ok) {
         setSyncMessage(data.detail || 'CloudTrail sync failed.');
       } else {
-        setSyncMessage(`Synced ${data.ingested} CloudTrail events (${data.anomalies} anomalies).`);
+        const prefix = data.note ? `${data.note} ` : '';
+        setSyncMessage(`${prefix}Synced ${data.ingested} CloudTrail events (${data.anomalies} anomalies).`);
       }
     } catch {
       setSyncMessage('Could not reach CloudSentinel ML service.');

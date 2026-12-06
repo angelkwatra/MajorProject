@@ -222,6 +222,15 @@
       loadPortfolio();
     }
 
+    async function safeJson(res) {
+      const text = await res.text();
+      try {
+        return JSON.parse(text);
+      } catch {
+        return { detail: { message: text || `HTTP ${res.status}` } };
+      }
+    }
+
     async function placeOrder(symbol, price) {
       const userId = document.getElementById('userSelect').value;
       const res = await fetch('/api/orders', {
@@ -229,7 +238,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId, symbol, side: 'BUY', qty: 1, price })
       });
-      renderResult(await res.json());
+      renderResult(await safeJson(res));
     }
 
     async function accessDoc(docKey) {
@@ -239,14 +248,14 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId, doc_key: docKey })
       });
-      renderResult(await res.json());
+      renderResult(await safeJson(res));
     }
 
     async function seedVault() {
       const res = await fetch('/api/vault/seed', { method: 'POST' });
-      const data = await res.json();
+      const data = await safeJson(res);
       document.getElementById('resultBox').className = 'result-box allowed';
-      document.getElementById('resultBox').textContent = `Seeded ${data.seeded} files into vault.`;
+      document.getElementById('resultBox').textContent = `Seeded ${data.seeded || 0} files into vault.`;
     }
 
     async function runScenario(scenario) {
@@ -256,7 +265,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId, scenario })
       });
-      renderResult(await res.json());
+      renderResult(await safeJson(res));
     }
 
     refreshStatus();

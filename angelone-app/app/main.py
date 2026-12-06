@@ -105,38 +105,54 @@ def _build_s3_client():
 
 
 s3_client = _build_s3_client()
+aws_s3_active = bool(s3_client and VAULT_BUCKET)
 
 
-def _vault_put(key: str, data: dict) -> dict:
-    raw = json.dumps(data, indent=2).encode("utf-8")
-    if s3_client and VAULT_BUCKET:
-        s3_client.put_object(Bucket=VAULT_BUCKET, Key=key, Body=raw, ContentType="application/json")
-        return {"storage": "aws-s3", "bucket": VAULT_BUCKET, "key": key, "bytes": len(raw)}
+def _local_put(key: str, raw: bytes) -> dict:
     dest = LOCAL_VAULT_DIR / key
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(raw)
-    return {"storage": "local-vault", "bucket": "local-vault", "key": key, "bytes": len(raw)}
+    return {"storage": "local-vault", "bucket": "local_vault/", "key": key, "bytes": len(raw)}
+
+
+def _vault_put(key: str, data: dict) -> dict:
+    global aws_s3_active
+    raw = json.dumps(data, indent=2).encode("utf-8")
+    if s3_client and VAULT_BUCKET and aws_s3_active:
+        try:
+            s3_client.put_object(Bucket=VAULT_BUCKET, Key=key, Body=raw, ContentType="application/json")
+            return {"storage": "aws-s3", "bucket": VAULT_BUCKET, "key": key, "bytes": len(raw)}
+        except Exception as exc:
+            print(f"Warning: AWS S3 put_object failed ({exc}); switching to local vault.")
+            aws_s3_active = False
+    return _local_put(key, raw)
 
 
 def _vault_get(key: str) -> dict:
-    if s3_client and VAULT_BUCKET:
+    global aws_s3_active
+    if s3_client and VAULT_BUCKET and aws_s3_active:
         try:
             obj = s3_client.get_object(Bucket=VAULT_BUCKET, Key=key)
             body = obj["Body"].read()
             return {"storage": "aws-s3", "bucket": VAULT_BUCKET, "key": key, "bytes": len(body)}
         except Exception:
-            doc = SAMPLE_DOCUMENTS.get(key, {"payload": {"key": key}})
-            _vault_put(key, doc["payload"])
-            obj = s3_client.get_object(Bucket=VAULT_BUCKET, Key=key)
-            body = obj["Body"].read()
-            return {"storage": "aws-s3", "bucket": VAULT_BUCKET, "key": key, "bytes": len(body)}
+            try:
+                doc = SAMPLE_DOCUMENTS.get(key, {"payload": {"key": key}})
+                raw = json.dumps(doc["payload"], indent=2).encode("utf-8")
+                s3_client.put_object(Bucket=VAULT_BUCKET, Key=key, Body=raw, ContentType="application/json")
+                obj = s3_client.get_object(Bucket=VAULT_BUCKET, Key=key)
+                body = obj["Body"].read()
+                return {"storage": "aws-s3", "bucket": VAULT_BUCKET, "key": key, "bytes": len(body)}
+            except Exception as exc:
+                print(f"Warning: AWS S3 get_object failed ({exc}); switching to local vault.")
+                aws_s3_active = False
 
     dest = LOCAL_VAULT_DIR / key
     if not dest.exists():
         doc = SAMPLE_DOCUMENTS.get(key, {"payload": {"key": key}})
-        _vault_put(key, doc["payload"])
+        _local_put(key, json.dumps(doc["payload"], indent=2).encode("utf-8"))
     body = dest.read_bytes()
-    return {"storage": "local-vault", "bucket": "local-vault", "key": key, "bytes": len(body)}
+    return {"storage": "local-vault", "bucket": "local_vault/", "key": key, "bytes": len(body)}
 
 
 def _send_to_sentinel(event: dict) -> dict:
@@ -225,8 +241,8 @@ def app_status():
 
     return {
         "app": "AngelOne Pulse Demo",
-        "vaultMode": "aws-s3" if (s3_client and VAULT_BUCKET) else "local-vault",
-        "vaultBucket": VAULT_BUCKET or "local_vault/",
+        "vaultMode": "aws-s3" if aws_s3_active else "local-vault",
+        "vaultBucket": VAULT_BUCKET if aws_s3_active else "local_vault/",
         "awsRegion": AWS_REGION,
         "sentinelUrl": SENTINEL_URL,
         "sentinelConnected": sentinel_ok,

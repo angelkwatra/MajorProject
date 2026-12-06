@@ -76,6 +76,7 @@ def get_stats():
 @router.post("/api/v1/events/clear")
 def clear_events():
     stream_manager.clear()
+    seen_cloudtrail_ids.clear()
     detection_service.baseline_service.recent_activity.clear()
     detection_service.baseline_service.frozen_users.clear()
     return {"cleared": True, "stats": stream_manager.get_stats(set())}
@@ -117,32 +118,31 @@ def submit_alert_feedback(event_id: str, body: FeedbackRequest):
 @router.post("/api/v1/cloudtrail/sync")
 def sync_cloudtrail_logs(body: Optional[CloudTrailSyncRequest] = None):
     req = body or CloudTrailSyncRequest()
-    bucket_name = req.bucket_name or os.getenv("CLOUDTRAIL_BUCKET_NAME")
-    if not bucket_name:
-        raise HTTPException(
-            status_code=400,
-            detail="CLOUDTRAIL_BUCKET_NAME is not configured. Add it to ml-service/.env or pass bucket_name.",
-        )
-
+    bucket_name = req.bucket_name or os.getenv("CLOUDTRAIL_BUCKET_NAME", "")
     region = os.getenv("AWS_DEFAULT_REGION", "ap-south-1")
     aws_profile = os.getenv("AWS_PROFILE")
     access_key = os.getenv("AWS_ACCESS_KEY_ID")
     secret_key = os.getenv("AWS_SECRET_ACCESS_KEY")
 
+    ingestion = CloudTrailIngestionService(
+        bucket_name=bucket_name,
+        region_name=region,
+        aws_profile=aws_profile,
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+    )
+
+    mode = "aws-s3"
+    note = None
     try:
-        ingestion = CloudTrailIngestionService(
-            bucket_name=bucket_name,
-            region_name=region,
-            aws_profile=aws_profile,
-            aws_access_key_id=access_key,
-            aws_secret_access_key=secret_key,
-        )
         df = ingestion.fetch_recent_logs(prefix=req.prefix, max_files=req.max_files)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch CloudTrail logs from S3: {exc}")
+        mode = "local-cloudtrail-replay"
+        note = f"AWS S3 unavailable ({type(exc).__name__}); synced from local CloudTrail .json.gz replay."
+        df = ingestion.fetch_local_replay_logs()
 
     if df.empty:
-        return {"ingested": 0, "anomalies": 0, "events": []}
+        return {"ingested": 0, "anomalies": 0, "mode": mode, "note": note, "events": []}
 
     ingested_results = []
     anomalies_found = 0
@@ -163,6 +163,8 @@ def sync_cloudtrail_logs(body: Optional[CloudTrailSyncRequest] = None):
     return {
         "ingested": len(ingested_results),
         "anomalies": anomalies_found,
+        "mode": mode,
+        "note": note,
         "events": ingested_results[:20],
     }
 
